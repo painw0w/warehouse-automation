@@ -1,13 +1,12 @@
 import re
+from asgiref.sync import sync_to_async
 from .models import Fitting, Product, Specification, StockTransaction
 
 
 def parse_warehouse_message(message_text: str) -> dict:
     """
-    Парсит сообщение склада вида:
-    'Упаковали сегодня 50 шт. Изделие Стул Модерн, артикул ST-001'
-
-    Возвращает: {'product_sku': 'ST-001', 'quantity': 50} или None
+    Парсит сообщение склада.
+    Это синхронная функция — работает с текстом, не обращается к БД.
     """
     # Ищем артикул изделия (паттерн: буквы-цифры, например ST-001)
     sku_pattern = r'[A-ZА-Я]{2,}-\d{3}'
@@ -18,7 +17,7 @@ def parse_warehouse_message(message_text: str) -> dict:
 
     product_sku = sku_match.group(0).upper()
 
-    # Ищем количество (число перед "шт" или просто число)
+    # Ищем количество
     qty_pattern = r'(\d+)\s*(?:шт|шт\.|единиц)?'
     qty_match = re.search(qty_pattern, message_text)
 
@@ -33,23 +32,24 @@ def parse_warehouse_message(message_text: str) -> dict:
     }
 
 
+@sync_to_async
 def process_warehouse_message(message_text: str) -> dict:
     """
     Обрабатывает сообщение: парсит, находит изделие, списывает фурнитуру.
-    Возвращает результат операции.
+    Обёрнута в sync_to_async, чтобы можно было вызывать из async-контекста.
     """
     parsed = parse_warehouse_message(message_text)
 
     if not parsed:
         return {'success': False, 'error': 'Не удалось распознать артикул или количество'}
 
-    # Ищем изделие в базе
+    # Ищем изделие в базе (синхронный ORM-запрос)
     try:
         product = Product.objects.get(sku=parsed['product_sku'])
     except Product.DoesNotExist:
         return {'success': False, 'error': f'Изделие {parsed["product_sku"]} не найдено в базе'}
 
-    # Получаем спецификацию (какую фурнитуру и сколько нужно на 1 изделие)
+    # Получаем спецификацию
     specifications = Specification.objects.filter(product=product)
 
     if not specifications.exists():
@@ -60,7 +60,6 @@ def process_warehouse_message(message_text: str) -> dict:
     for spec in specifications:
         total_needed = spec.quantity * parsed['quantity']
 
-        # Создаём транзакцию расхода
         transaction = StockTransaction.objects.create(
             fitting=spec.fitting,
             type='OUT',
