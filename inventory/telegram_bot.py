@@ -11,79 +11,107 @@ load_dotenv()
 # 2. Указываем Django, какие настройки использовать
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'core.settings')
 
-# 3. Инициализируем Django
+# 3. Инициализируем Django (ОБЯЗАТЕЛЬНО ДО ИМПОРТА МОДЕЛЕЙ!)
 django.setup()
 
-# 4. Импортируем парсер (теперь он async благодаря sync_to_async)
-from inventory.parsers import process_warehouse_message
+# 4. И ТОЛЬКО ТЕПЕРЬ импортируем парсер
+from inventory.parsers import (
+    process_warehouse_message,
+    get_stock_report,
+    add_incoming_stock
+)
 
-# 5. Получаем токен бота
+# 5. Переменные окружения
 BOT_TOKEN = os.getenv('TELEGRAM_BOT_TOKEN')
+ALLOWED_CHAT_ID = os.getenv('ALLOWED_CHAT_ID', '')
 
 if not BOT_TOKEN:
     raise ValueError("TELEGRAM_BOT_TOKEN не найден в .env файле!")
 
-# 6. Создаём экземпляры бота и диспетчера
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
 
+def is_allowed_chat(message: types.Message) -> bool:
+    """Проверяет, из правильного ли чата пришло сообщение."""
+    if not ALLOWED_CHAT_ID:
+        return True
+    return str(message.chat.id) == ALLOWED_CHAT_ID
+
+
 @dp.message(Command("start"))
 async def cmd_start(message: types.Message):
-    """Обработчик команды /start"""
     await message.answer(
         "Привет! Я бот для учёта склада.\n\n"
-        "Отправь мне сообщение об упаковке, например:\n"
+        "📦 <b>Упаковка:</b> отправь сообщение вида\n"
         "«Упаковали 50 шт. Стул Модерн, артикул ST-001»\n\n"
-        "Я автоматически спишу фурнитуру по спецификации."
+        "📥 <b>Приход:</b> /add 500 шт Ручка HR-12\n\n"
+        "📊 <b>Отчёт:</b> /report",
+        parse_mode='HTML'
     )
 
 
-@dp.message(Command("help"))
-async def cmd_help(message: types.Message):
-    """Обработчик команды /help"""
-    await message.answer(
-        "Доступные команды:\n"
-        "/start - Начать работу\n"
-        "/help - Справка\n\n"
-        "Пример сообщения:\n"
-        "«Упаковали 50 шт. Стул Модерн, артикул ST-001»"
-    )
+@dp.message(Command("report"))
+async def cmd_report(message: types.Message):
+    if not is_allowed_chat(message):
+        return
+
+    await message.answer("⏳ Формирую отчёт...")
+    report_text = await get_stock_report()
+    await message.answer(report_text, parse_mode='HTML')
+
+
+@dp.message(Command("add"))
+async def cmd_add(message: types.Message):
+    """Команда /add для ручного прихода: /add 500 шт Ручка HR-12"""
+    if not is_allowed_chat(message):
+        return
+
+    text = message.text
+    if not text or len(text.split()) < 2:
+        await message.answer(
+            "❌ Формат: <b>/add 500 шт Ручка HR-12</b>",
+            parse_mode='HTML'
+        )
+        return
+
+    # Убираем "/add" из начала
+    content = text.replace('/add', '', 1).strip()
+
+    result = await add_incoming_stock(content)
+
+    if result['success']:
+        await message.answer(
+            f"✅ <b>Приход зафиксирован!</b>\n"
+            f"📦 {result['fitting']}: <b>{result['quantity']} шт.</b>",
+            parse_mode='HTML'
+        )
+    else:
+        await message.answer(f"❌ {result['error']}")
 
 
 @dp.message()
 async def process_message(message: types.Message):
-    """Обработчик всех остальных сообщений"""
-    text = message.text
+    """Обработчик всех текстовых сообщений"""
+    print(f"Получено сообщение из чата ID: {message.chat.id} (Тип: {message.chat.type})")
 
-    if not text:
-        await message.answer("Пожалуйста, отправь текстовое сообщение.")
+    if not is_allowed_chat(message):
         return
 
-    # Вызываем парсер с await, потому что теперь он async
+    text = message.text
+    if not text:
+        return
+
     result = await process_warehouse_message(text)
 
-    # Формируем ответ
     if result['success']:
-        response = f"✅ <b>Успешно обработано!</b>\n\n"
-        response += f"📦 Изделие: <b>{result['product']}</b>\n"
-        response += f"🔢 Упаковано: <b>{result['quantity_packed']} шт.</b>\n\n"
-        response += f"📋 <b>Списано фурнитуры:</b>\n"
-
-        for item in result['transactions']:
-            response += f"• {item['fitting']}: <b>{item['quantity']} шт.</b>\n"
-
-        await message.answer(response, parse_mode='HTML')
-    else:
-        response = f"❌ <b>Ошибка:</b> {result['error']}\n\n"
-        response += "Пример правильного сообщения:\n"
-        response += "«Упаковали 50 шт. Стул Модерн, артикул ST-001»"
-
+        response = f"✅ <b>Успешно!</b>\n"
+        response += f"📦 {result['product']}: <b>{result['quantity_packed']} шт.</b>\n"
+        response += f"📋 Списано: {result['fittings_written_off']} поз.\n"
         await message.answer(response, parse_mode='HTML')
 
 
 async def main():
-    """Запуск бота"""
     print("Бот запущен...")
     await dp.start_polling(bot)
 
