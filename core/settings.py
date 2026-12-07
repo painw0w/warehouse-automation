@@ -10,18 +10,35 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
+import os
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+from dotenv import load_dotenv
+
+load_dotenv(BASE_DIR / ".env")
+
+GIGACHAT_AUTH_KEY = os.getenv("GIGACHAT_AUTH_KEY", "")
+GIGACHAT_SCOPE = os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS")
+GIGACHAT_API_URL = os.getenv("GIGACHAT_API_URL", "https://api.giga.chat/v1")
+GIGACHAT_MODEL = os.getenv("GIGACHAT_MODEL", "GigaChat-2-Max")
+GIGACHAT_CA_BUNDLE = os.getenv("GIGACHAT_CA_BUNDLE") or None
+if GIGACHAT_CA_BUNDLE and not Path(GIGACHAT_CA_BUNDLE).is_absolute():
+    GIGACHAT_CA_BUNDLE = str(BASE_DIR / GIGACHAT_CA_BUNDLE)
+
+MAX_INVOICE_FILE_BYTES = 20 * 1024 * 1024
+MAX_INVOICE_IMAGE_BYTES = 15 * 1024 * 1024
+MEDIA_URL = "/media/"
+MEDIA_ROOT = BASE_DIR / "media"
 
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-a-auxp7dgl$nx1k0srm%#0srk+k57^u!z32i*_ijwiqc6ff8n='
-
+SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
@@ -78,7 +95,7 @@ DATABASES = {
         'ENGINE': 'django.db.backends.postgresql',
         'NAME': 'warehouse_db',             # Имя базы, которую создали
         'USER': 'warehouse_user',           # Имя пользователя
-        'PASSWORD': '261093',               # Пароль пользователя
+        'PASSWORD': os.environ["DATABASE_PASSWORD"],               # Пароль пользователя
         'HOST': 'localhost',                # Адрес сервера (локально)
         'PORT': '5432',                     # Стандартный порт Postgres
     }
